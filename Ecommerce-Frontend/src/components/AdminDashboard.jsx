@@ -1,9 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import API from "../axios";
-
-const currency = (amount) =>
-  new Intl.NumberFormat(undefined, { style: "currency", currency: "INR", maximumFractionDigits: 0 }).format(amount || 0);
+import { formatCurrency, formatDate } from "../utils/formatters";
+import { extractApiError } from "../utils/apiError";
 
 const AdminDashboard = () => {
   const [summary, setSummary] = useState(null);
@@ -15,7 +14,7 @@ const AdminDashboard = () => {
       const response = await API.get("/admin/dashboard");
       setSummary(response.data);
     } catch (requestError) {
-      setError(requestError.response?.data?.detail || "Dashboard data could not be loaded.");
+      setError(extractApiError(requestError, "Dashboard data could not be loaded."));
     }
   }, []);
 
@@ -30,10 +29,10 @@ const AdminDashboard = () => {
   }, [loadSummary]);
 
   const metrics = summary && [
+    { label: "Revenue", value: formatCurrency(summary.revenue), icon: "bi-currency-rupee", tone: "amber", wide: true },
     { label: "Customers", value: summary.totalCustomers, icon: "bi-people", tone: "blue" },
     { label: "Products", value: summary.totalProducts, icon: "bi-box-seam", tone: "violet" },
     { label: "Orders", value: summary.totalOrders, icon: "bi-receipt", tone: "green" },
-    { label: "Revenue", value: currency(summary.revenue), icon: "bi-currency-rupee", tone: "amber" },
     { label: "Pending", value: summary.pendingOrders, icon: "bi-hourglass-split", tone: "amber" },
     { label: "Delivered", value: summary.deliveredOrders, icon: "bi-check2-circle", tone: "green" },
     { label: "Low stock", value: summary.lowStockProducts, icon: "bi-exclamation-triangle", tone: "red" },
@@ -58,7 +57,10 @@ const AdminDashboard = () => {
         <>
           <div className="admin-metric-grid">
             {metrics.map((metric) => (
-              <article className="admin-metric-card" key={metric.label}>
+              <article
+                className={`admin-metric-card${metric.wide ? " admin-metric-card--wide" : ""}`}
+                key={metric.label}
+              >
                 <span className={`admin-metric-icon ${metric.tone}`}>
                   <i className={`bi ${metric.icon}`} aria-hidden="true" />
                 </span>
@@ -88,9 +90,9 @@ const AdminDashboard = () => {
                       <tr key={order.id}>
                         <td>#{order.id}</td>
                         <td>{order.customerName}</td>
-                        <td>{new Date(order.createdAt).toLocaleDateString()}</td>
+                        <td>{formatDate(order.createdAt)}</td>
                         <td><span className={`order-status order-status--${order.status.toLowerCase()}`}>{order.status}</span></td>
-                        <td>{currency(order.total)}</td>
+                        <td>{formatCurrency(order.total)}</td>
                       </tr>
                     ))}
                   </tbody>

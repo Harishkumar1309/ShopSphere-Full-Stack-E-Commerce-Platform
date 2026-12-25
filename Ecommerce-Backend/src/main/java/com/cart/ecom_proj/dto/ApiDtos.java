@@ -3,24 +3,58 @@ package com.cart.ecom_proj.dto;
 import com.cart.ecom_proj.model.AccountRole;
 import com.cart.ecom_proj.model.OrderStatus;
 import com.cart.ecom_proj.model.CheckoutItemRequest;
+import com.cart.ecom_proj.validation.BcryptPassword;
+import com.fasterxml.jackson.annotation.JsonFormat;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.DecimalMin;
+import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
+import org.springframework.data.domain.Page;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 
 public final class ApiDtos {
     private ApiDtos() {
     }
 
+    public record PageResponse<T>(
+            List<T> content,
+            int page,
+            int size,
+            long totalElements,
+            int totalPages,
+            boolean first,
+            boolean last
+    ) {
+        public static <T> PageResponse<T> from(Page<T> pageData) {
+            return new PageResponse<>(
+                    pageData.getContent(),
+                    pageData.getNumber(),
+                    pageData.getSize(),
+                    pageData.getTotalElements(),
+                    pageData.getTotalPages(),
+                    pageData.isFirst(),
+                    pageData.isLast()
+            );
+        }
+
+        public static <T> PageResponse<T> empty(int page, int size) {
+            return new PageResponse<>(List.of(), page, size, 0L, 0, page == 0, true);
+        }
+    }
+
     public record RegisterRequest(
             @NotBlank @Size(max = 120) String fullName,
             @NotBlank @Email @Size(max = 254) String email,
-            @NotBlank @Size(min = 12, max = 72) String password
+            @BcryptPassword String password
     ) {
     }
 
@@ -41,7 +75,7 @@ public final class ApiDtos {
 
     public record PasswordUpdateRequest(
             @NotBlank String currentPassword,
-            @NotBlank @Size(min = 12, max = 72) String newPassword
+            @BcryptPassword String newPassword
     ) {
     }
 
@@ -76,7 +110,7 @@ public final class ApiDtos {
 
     public record CheckoutRequest(
             @NotNull Long addressId,
-            @NotNull @Size(min = 1, max = 100) List<@NotNull CheckoutItemRequest> items
+            @NotNull @Size(min = 1, max = 100) List<@NotNull @Valid CheckoutItemRequest> items
     ) {
     }
 
@@ -113,6 +147,37 @@ public final class ApiDtos {
     }
 
     public record StockUpdateRequest(@NotNull @Min(0) Integer stockQuantity, boolean productAvailable) {
+    }
+
+    public record ProductRequest(
+            @NotBlank @Size(max = 120) String name,
+            @NotBlank @Size(max = 100) String model,
+            @NotBlank @Size(max = 100) String brand,
+            @NotBlank @Size(max = 1000) String description,
+            @NotBlank @Size(max = 80) String category,
+            @NotNull @DecimalMin("0.01") @Digits(integer = 10, fraction = 2) BigDecimal price,
+            @NotNull @JsonFormat(shape = JsonFormat.Shape.STRING, pattern = "yyyy-MM-dd") LocalDate releaseDate,
+            @Min(0) Integer stockQuantity,
+            Boolean productAvailable,
+            @NotNull @Size(min = 1) Map<String, Object> specifications
+    ) {
+    }
+
+    public record ProductResponse(
+            int id,
+            String name,
+            String model,
+            String description,
+            String brand,
+            BigDecimal price,
+            String category,
+            Map<String, Object> specifications,
+            @JsonFormat(shape = JsonFormat.Shape.STRING, pattern = "yyyy-MM-dd") LocalDate releaseDate,
+            boolean productAvailable,
+            int stockQuantity,
+            String imageName,
+            String imageType
+    ) {
     }
 
     public record CustomerView(

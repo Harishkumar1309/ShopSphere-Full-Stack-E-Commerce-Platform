@@ -7,6 +7,8 @@ import com.cart.ecom_proj.dto.ApiDtos.CustomerView;
 import com.cart.ecom_proj.dto.ApiDtos.DashboardView;
 import com.cart.ecom_proj.dto.ApiDtos.OrderStatusRequest;
 import com.cart.ecom_proj.dto.ApiDtos.OrderView;
+import com.cart.ecom_proj.dto.ApiDtos.PageResponse;
+import com.cart.ecom_proj.dto.ApiDtos.ProductResponse;
 import com.cart.ecom_proj.dto.ApiDtos.StockUpdateRequest;
 import com.cart.ecom_proj.dto.ApiDtos.UserView;
 import com.cart.ecom_proj.model.AccountRole;
@@ -19,7 +21,12 @@ import com.cart.ecom_proj.repo.CustomerOrderRepo;
 import com.cart.ecom_proj.repo.ProductRepo;
 import com.cart.ecom_proj.service.CategoryManagementService;
 import com.cart.ecom_proj.service.OrderService;
+import com.cart.ecom_proj.service.PaginationUtils;
+import com.cart.ecom_proj.service.ProductService;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -68,10 +75,7 @@ public class AdminManagementController {
     @GetMapping("/dashboard")
     @Transactional(readOnly = true)
     public DashboardView dashboard() {
-        List<OrderView> recentOrders = orderRepo.findAllByOrderByCreatedAtDesc().stream()
-                .limit(8)
-                .map(order -> OrderService.toView(order, true))
-                .toList();
+        List<OrderView> recentOrders = orderService.recentOrders(8);
         BigDecimal revenue = orderRepo.sumRevenueExcludingStatus(OrderStatus.CANCELLED);
         return new DashboardView(
                 accountRepo.countByRole(AccountRole.CUSTOMER),
@@ -86,8 +90,12 @@ public class AdminManagementController {
     }
 
     @GetMapping("/orders")
-    public List<OrderView> orders() {
-        return orderService.allOrders();
+    public PageResponse<OrderView> orders(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size
+    ) {
+        Pageable pageable = PaginationUtils.buildPageable(page, size, Sort.unsorted());
+        return orderService.allOrders(pageable);
     }
 
     @PutMapping("/orders/{id}/status")
@@ -100,18 +108,12 @@ public class AdminManagementController {
 
     @GetMapping("/customers")
     @Transactional(readOnly = true)
-    public List<CustomerView> customers() {
-        return accountRepo.findByRoleOrderByCreatedAtDesc(AccountRole.CUSTOMER).stream()
-                .map(account -> new CustomerView(
-                        account.getId(),
-                        account.getFullName(),
-                        account.getEmail(),
-                        account.getPhone(),
-                        account.isEnabled(),
-                        account.getCreatedAt(),
-                        orderRepo.countByAccount_Id(account.getId())
-                ))
-                .toList();
+    public PageResponse<CustomerView> customers(
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size
+    ) {
+        Pageable pageable = PaginationUtils.buildPageable(page, size, Sort.unsorted());
+        return PageResponse.from(accountRepo.findCustomerSummariesByRole(AccountRole.CUSTOMER, pageable));
     }
 
     @GetMapping("/customers/{id}")
@@ -141,7 +143,7 @@ public class AdminManagementController {
     @Transactional
     public CustomerView setCustomerEnabled(
             @PathVariable Long id,
-            @RequestBody EnabledRequest request
+            @Valid @RequestBody EnabledRequest request
     ) {
         CustomerAccount account = requireCustomer(id);
         account.setEnabled(request.enabled());
@@ -183,26 +185,30 @@ public class AdminManagementController {
     }
 
     @GetMapping("/inventory")
-    public List<Product> inventory(
+    public List<ProductResponse> inventory(
             @RequestParam(defaultValue = "5") int lowStockThreshold
     ) {
         if (lowStockThreshold < 0 || lowStockThreshold > 1000) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid low-stock threshold.");
         }
-        return productRepo.findByStockQuantityLessThanEqualOrderByStockQuantityAsc(lowStockThreshold);
+        return productRepo.findByStockQuantityLessThanEqualOrderByStockQuantityAsc(lowStockThreshold)
+                .stream()
+                .map(ProductService::toResponse)
+                .toList();
     }
 
     @PutMapping("/inventory/{productId}")
     @Transactional
-    public Product updateStock(
+    public ProductResponse updateStock(
             @PathVariable Integer productId,
             @Valid @RequestBody StockUpdateRequest request
     ) {
         Product product = productRepo.findByIdForUpdate(productId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Product not found."));
         product.setStockQuantity(request.stockQuantity());
+        product.setActive(request.productAvailable());
         product.setProductAvailable(request.productAvailable() && request.stockQuantity() > 0);
-        return productRepo.save(product);
+        return ProductService.toResponse(productRepo.save(product));
     }
 
     private CustomerAccount requireCustomer(Long id) {
@@ -225,6 +231,6 @@ public class AdminManagementController {
         );
     }
 
-    public record EnabledRequest(boolean enabled) {
+    public record EnabledRequest(@NotNull Boolean enabled) {
     }
 }

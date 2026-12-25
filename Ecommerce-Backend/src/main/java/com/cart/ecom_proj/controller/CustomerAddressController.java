@@ -4,10 +4,12 @@ import com.cart.ecom_proj.dto.ApiDtos.AddressRequest;
 import com.cart.ecom_proj.dto.ApiDtos.AddressView;
 import com.cart.ecom_proj.model.CustomerAccount;
 import com.cart.ecom_proj.model.CustomerAddress;
+import com.cart.ecom_proj.repo.CustomerAccountRepo;
 import com.cart.ecom_proj.repo.CustomerAddressRepo;
 import com.cart.ecom_proj.service.CurrentAccountService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -18,7 +20,6 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.security.Principal;
 import java.util.List;
@@ -27,13 +28,16 @@ import java.util.List;
 @RequestMapping("/api/addresses")
 public class CustomerAddressController {
     private final CustomerAddressRepo addressRepo;
+    private final CustomerAccountRepo accountRepo;
     private final CurrentAccountService currentAccountService;
 
     public CustomerAddressController(
             CustomerAddressRepo addressRepo,
+            CustomerAccountRepo accountRepo,
             CurrentAccountService currentAccountService
     ) {
         this.addressRepo = addressRepo;
+        this.accountRepo = accountRepo;
         this.currentAccountService = currentAccountService;
     }
 
@@ -48,7 +52,7 @@ public class CustomerAddressController {
     @ResponseStatus(HttpStatus.CREATED)
     @Transactional
     public AddressView create(Principal principal, @Valid @RequestBody AddressRequest request) {
-        CustomerAccount account = currentAccountService.require(principal);
+        CustomerAccount account = lockAccount(principal);
         CustomerAddress address = new CustomerAddress();
         address.setAccount(account);
         apply(address, request);
@@ -56,7 +60,7 @@ public class CustomerAddressController {
             clearDefault(account.getId());
             address.setDefaultAddress(true);
         }
-        return toView(addressRepo.save(address));
+        return toView(addressRepo.saveAndFlush(address));
     }
 
     @PutMapping("/{id}")
@@ -66,21 +70,49 @@ public class CustomerAddressController {
             @PathVariable Long id,
             @Valid @RequestBody AddressRequest request
     ) {
-        CustomerAccount account = currentAccountService.require(principal);
+        CustomerAccount account = lockAccount(principal);
         CustomerAddress address = requireOwnedAddress(id, account.getId());
+        boolean wasDefault = address.isDefaultAddress();
         apply(address, request);
         if (request.defaultAddress()) {
             clearDefault(account.getId());
             address.setDefaultAddress(true);
+        } else if (wasDefault) {
+            List<CustomerAddress> remaining = addressRepo.findByAccount_IdOrderByDefaultAddressDescIdAsc(account.getId())
+                    .stream()
+                    .filter(candidate -> !candidate.getId().equals(id))
+                    .toList();
+            if (remaining.isEmpty()) {
+                address.setDefaultAddress(true);
+            } else {
+                remaining.get(0).setDefaultAddress(true);
+            }
         }
-        return toView(addressRepo.save(address));
+        return toView(addressRepo.saveAndFlush(address));
     }
 
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
     public void delete(Principal principal, @PathVariable Long id) {
+        CustomerAccount account = lockAccount(principal);
+        CustomerAddress address = requireOwnedAddress(id, account.getId());
+        boolean wasDefault = address.isDefaultAddress();
+        addressRepo.delete(address);
+        addressRepo.flush();
+        if (wasDefault) {
+            List<CustomerAddress> remaining = addressRepo.findByAccount_IdOrderByDefaultAddressDescIdAsc(account.getId());
+            if (!remaining.isEmpty()) {
+                remaining.get(0).setDefaultAddress(true);
+                addressRepo.saveAndFlush(remaining.get(0));
+            }
+        }
+    }
+
+    private CustomerAccount lockAccount(Principal principal) {
         CustomerAccount account = currentAccountService.require(principal);
-        addressRepo.delete(requireOwnedAddress(id, account.getId()));
+        return accountRepo.findByIdForUpdate(account.getId())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
     }
 
     private CustomerAddress requireOwnedAddress(Long addressId, Long accountId) {

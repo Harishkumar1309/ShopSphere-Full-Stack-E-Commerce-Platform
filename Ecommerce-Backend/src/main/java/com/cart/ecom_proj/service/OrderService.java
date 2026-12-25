@@ -3,6 +3,7 @@ package com.cart.ecom_proj.service;
 import com.cart.ecom_proj.dto.ApiDtos.CheckoutRequest;
 import com.cart.ecom_proj.dto.ApiDtos.OrderLineView;
 import com.cart.ecom_proj.dto.ApiDtos.OrderView;
+import com.cart.ecom_proj.dto.ApiDtos.PageResponse;
 import com.cart.ecom_proj.model.CustomerAccount;
 import com.cart.ecom_proj.model.CustomerAddress;
 import com.cart.ecom_proj.model.CustomerOrder;
@@ -12,6 +13,9 @@ import com.cart.ecom_proj.model.Product;
 import com.cart.ecom_proj.repo.CustomerAddressRepo;
 import com.cart.ecom_proj.repo.CustomerOrderRepo;
 import com.cart.ecom_proj.repo.ProductRepo;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,6 +28,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 
 @Service
 public class OrderService {
@@ -87,6 +93,7 @@ public class OrderService {
             OrderLine line = new OrderLine();
             line.setOrder(order);
             line.setProductId(product.getId());
+            line.setProduct(product);
             line.setProductName(product.getName());
             line.setQuantity(item.quantity());
             line.setUnitPrice(product.getPrice());
@@ -106,9 +113,18 @@ public class OrderService {
     }
 
     @Transactional(readOnly = true)
-    public List<OrderView> ownOrders(CustomerAccount account) {
-        return orderRepo.findByAccount_IdOrderByCreatedAtDesc(account.getId())
-                .stream().map(order -> toView(order, false)).toList();
+    public PageResponse<OrderView> ownOrders(CustomerAccount account, Pageable pageable) {
+        Page<Long> idPage = orderRepo.findOrderIdsByAccountIdOrderedByCreatedAtDesc(account.getId(), pageable);
+        List<OrderView> content = loadOrdersPreservingOrder(idPage.getContent(), false);
+        return new PageResponse<>(
+                content,
+                idPage.getNumber(),
+                idPage.getSize(),
+                idPage.getTotalElements(),
+                idPage.getTotalPages(),
+                idPage.isFirst(),
+                idPage.isLast()
+        );
     }
 
     @Transactional(readOnly = true)
@@ -119,9 +135,40 @@ public class OrderService {
     }
 
     @Transactional(readOnly = true)
-    public List<OrderView> allOrders() {
-        return orderRepo.findAllByOrderByCreatedAtDesc()
-                .stream().map(order -> toView(order, true)).toList();
+    public PageResponse<OrderView> allOrders(Pageable pageable) {
+        Page<Long> idPage = orderRepo.findOrderIdsOrderedByCreatedAtDesc(pageable);
+        List<OrderView> content = loadOrdersPreservingOrder(idPage.getContent(), true);
+        return new PageResponse<>(
+                content,
+                idPage.getNumber(),
+                idPage.getSize(),
+                idPage.getTotalElements(),
+                idPage.getTotalPages(),
+                idPage.isFirst(),
+                idPage.isLast()
+        );
+    }
+
+    @Transactional(readOnly = true)
+    public List<OrderView> recentOrders(int limit) {
+        Page<Long> idPage = orderRepo.findOrderIdsOrderedByCreatedAtDesc(PageRequest.of(0, limit));
+        return loadOrdersPreservingOrder(idPage.getContent(), true);
+    }
+
+    private List<OrderView> loadOrdersPreservingOrder(List<Long> orderedIds, boolean includeCustomer) {
+        if (orderedIds.isEmpty()) {
+            return List.of();
+        }
+        Map<Long, CustomerOrder> byId = orderRepo.findByIdIn(orderedIds).stream()
+                .collect(Collectors.toMap(CustomerOrder::getId, Function.identity()));
+        List<OrderView> views = new ArrayList<>(orderedIds.size());
+        for (Long id : orderedIds) {
+            CustomerOrder order = byId.get(id);
+            if (order != null) {
+                views.add(toView(order, includeCustomer));
+            }
+        }
+        return views;
     }
 
     @Transactional(readOnly = true)
@@ -132,7 +179,8 @@ public class OrderService {
 
     @Transactional
     public OrderView updateStatus(Long orderId, OrderStatus nextStatus) {
-        CustomerOrder order = orderRepo.findById(orderId)
+        // Lock the order row first, then product rows in ascending ID order to avoid deadlocks.
+        CustomerOrder order = orderRepo.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order not found."));
         OrderStatus currentStatus = order.getStatus();
         if (!isAllowedTransition(currentStatus, nextStatus)) {
@@ -145,23 +193,26 @@ public class OrderService {
             restoreInventory(order);
         }
         order.setStatus(nextStatus);
-        return toView(orderRepo.save(order), true);
+        return toView(orderRepo.saveAndFlush(order), true);
     }
 
     private void restoreInventory(CustomerOrder order) {
-        List<Integer> productIds = order.getItems().stream()
-                .map(OrderLine::getProductId)
-                .distinct()
+        Map<Integer, Integer> quantitiesByProductId = new HashMap<>();
+        for (OrderLine item : order.getItems()) {
+            quantitiesByProductId.merge(item.getProductId(), item.getQuantity(), Integer::sum);
+        }
+        List<Integer> productIds = quantitiesByProductId.keySet().stream()
                 .sorted()
                 .toList();
         for (Integer productId : productIds) {
+            int quantityToRestore = quantitiesByProductId.get(productId);
             productRepo.findByIdForUpdate(productId).ifPresent(product -> {
-                int quantity = order.getItems().stream()
-                        .filter(item -> item.getProductId().equals(productId))
-                        .mapToInt(OrderLine::getQuantity)
-                        .sum();
-                product.setStockQuantity(product.getStockQuantity() + quantity);
-                product.setProductAvailable(true);
+                int updatedStock = product.getStockQuantity() + quantityToRestore;
+                product.setStockQuantity(updatedStock);
+                // Preserve hidden/discontinued visibility; only re-enable active items when stock returns.
+                if (product.isActive() && updatedStock > 0) {
+                    product.setProductAvailable(true);
+                }
                 productRepo.save(product);
             });
         }

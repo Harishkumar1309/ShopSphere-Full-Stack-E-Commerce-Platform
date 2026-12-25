@@ -1,10 +1,16 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useContext, useEffect, useState } from "react";
 import API from "../axios";
+import AppContext from "../Context/Context";
+import ConfirmDialog from "./ConfirmDialog";
+import { extractApiError } from "../utils/apiError";
 
 const AdminCategories = () => {
+  const { refreshData } = useContext(AppContext);
   const [categories, setCategories] = useState([]);
   const [name, setName] = useState("");
   const [editingId, setEditingId] = useState(null);
+  const [categoryToDelete, setCategoryToDelete] = useState(null);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
 
@@ -13,7 +19,7 @@ const AdminCategories = () => {
       const response = await API.get("/admin/categories");
       setCategories(response.data);
     } catch (requestError) {
-      setError(requestError.response?.data?.detail || "Categories could not be loaded.");
+      setError(extractApiError(requestError, "Categories could not be loaded."));
     }
   }, []);
 
@@ -28,6 +34,7 @@ const AdminCategories = () => {
     try {
       if (editingId) {
         await API.put(`/admin/categories/${editingId}`, { name });
+        await refreshData();
         setMessage("Category updated.");
       } else {
         await API.post("/admin/categories", { name });
@@ -37,18 +44,26 @@ const AdminCategories = () => {
       setEditingId(null);
       await loadCategories();
     } catch (requestError) {
-      setError(requestError.response?.data?.detail || "Category could not be saved.");
+      setError(extractApiError(requestError, "Category could not be saved."));
     }
   };
 
-  const removeCategory = async (category) => {
+  const confirmRemoveCategory = async () => {
+    if (!categoryToDelete || isDeleting) return;
+    setIsDeleting(true);
     setError("");
+    setMessage("");
     try {
-      await API.delete(`/admin/categories/${category.id}`);
-      setCategories((current) => current.filter((item) => item.id !== category.id));
+      await API.delete(`/admin/categories/${categoryToDelete.id}`);
+      setCategories((current) => current.filter((item) => item.id !== categoryToDelete.id));
+      await refreshData();
       setMessage("Category removed.");
+      setCategoryToDelete(null);
     } catch (requestError) {
-      setError(requestError.response?.data?.detail || "Category could not be removed.");
+      setCategoryToDelete(null);
+      setError(extractApiError(requestError, "Category could not be removed."));
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -111,7 +126,11 @@ const AdminCategories = () => {
                   >
                     Rename
                   </button>
-                  <button className="btn btn-sm btn-outline-danger" type="button" onClick={() => void removeCategory(category)}>
+                  <button
+                    className="btn btn-sm btn-outline-danger"
+                    type="button"
+                    onClick={() => setCategoryToDelete(category)}
+                  >
                     Delete
                   </button>
                 </div>
@@ -121,6 +140,15 @@ const AdminCategories = () => {
           <p className="field-hint">Categories assigned to products cannot be deleted until those products are moved or removed.</p>
         </section>
       </div>
+      <ConfirmDialog
+        show={Boolean(categoryToDelete)}
+        title="Delete category"
+        message={categoryToDelete ? `Delete category “${categoryToDelete.name}”?` : ""}
+        confirmLabel="Delete category"
+        isBusy={isDeleting}
+        onCancel={() => setCategoryToDelete(null)}
+        onConfirm={() => void confirmRemoveCategory()}
+      />
     </section>
   );
 };

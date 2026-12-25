@@ -1,20 +1,43 @@
 import { useCallback, useEffect, useState } from "react";
 import API from "../axios";
+import ConfirmDialog from "./ConfirmDialog";
+import PaginationBar from "./PaginationBar";
+import { extractApiError } from "../utils/apiError";
+import { formatCurrency, formatDate } from "../utils/formatters";
+import { unwrapPage } from "../utils/pagination";
 
 const AdminCustomers = () => {
   const [customers, setCustomers] = useState([]);
+  const [pageState, setPageState] = useState({
+    page: 0,
+    totalPages: 0,
+    totalElements: 0,
+    first: true,
+    last: true,
+  });
+  const [page, setPage] = useState(0);
   const [selectedCustomer, setSelectedCustomer] = useState(null);
+  const [customerToDisable, setCustomerToDisable] = useState(null);
+  const [isUpdating, setIsUpdating] = useState(false);
   const [error, setError] = useState("");
 
   const loadCustomers = useCallback(async () => {
     setError("");
     try {
-      const response = await API.get("/admin/customers");
-      setCustomers(response.data);
+      const response = await API.get("/admin/customers", { params: { page, size: 15 } });
+      const parsed = unwrapPage(response.data);
+      setCustomers(parsed.content);
+      setPageState({
+        page: parsed.page,
+        totalPages: parsed.totalPages,
+        totalElements: parsed.totalElements,
+        first: parsed.first,
+        last: parsed.last,
+      });
     } catch (requestError) {
-      setError(requestError.response?.data?.detail || "Customers could not be loaded.");
+      setError(extractApiError(requestError, "Customers could not be loaded."));
     }
-  }, []);
+  }, [page]);
 
   useEffect(() => {
     void loadCustomers();
@@ -26,26 +49,37 @@ const AdminCustomers = () => {
       const response = await API.get(`/admin/customers/${customer.id}`);
       setSelectedCustomer(response.data);
     } catch (requestError) {
-      setError(requestError.response?.data?.detail || "Customer details could not be loaded.");
+      setError(extractApiError(requestError, "Customer details could not be loaded."));
     }
   };
 
-  const toggleEnabled = async (customer) => {
+  const applyEnabled = async (customer, enabled) => {
+    setIsUpdating(true);
     setError("");
     try {
-      const response = await API.put(`/admin/customers/${customer.id}/enabled`, {
-        enabled: !customer.enabled,
-      });
-      setCustomers((current) => current.map((item) => item.id === customer.id ? response.data : item));
+      const response = await API.put(`/admin/customers/${customer.id}/enabled`, { enabled });
+      setCustomers((current) => current.map((item) => (item.id === customer.id ? response.data : item)));
       if (selectedCustomer?.customer.id === customer.id) {
         setSelectedCustomer((current) => ({
           ...current,
           customer: { ...current.customer, enabled: response.data.enabled },
         }));
       }
+      setCustomerToDisable(null);
     } catch (requestError) {
-      setError(requestError.response?.data?.detail || "Customer access could not be updated.");
+      setCustomerToDisable(null);
+      setError(extractApiError(requestError, "Customer access could not be updated."));
+    } finally {
+      setIsUpdating(false);
     }
+  };
+
+  const handleToggle = (customer) => {
+    if (customer.enabled) {
+      setCustomerToDisable(customer);
+      return;
+    }
+    void applyEnabled(customer, true);
   };
 
   return (
@@ -70,7 +104,7 @@ const AdminCustomers = () => {
                   <td><span className="admin-cell-stack"><strong>{customer.fullName}</strong><small>{customer.email}</small></span></td>
                   <td>{customer.phone || "—"}</td>
                   <td>{customer.orderCount}</td>
-                  <td>{new Date(customer.createdAt).toLocaleDateString()}</td>
+                  <td>{formatDate(customer.createdAt)}</td>
                   <td>{customer.enabled ? "Enabled" : "Disabled"}</td>
                   <td>
                     <div className="admin-row-actions">
@@ -78,7 +112,8 @@ const AdminCustomers = () => {
                       <button
                         className={`btn btn-sm ${customer.enabled ? "btn-outline-danger" : "btn-outline-success"}`}
                         type="button"
-                        onClick={() => void toggleEnabled(customer)}
+                        disabled={isUpdating}
+                        onClick={() => handleToggle(customer)}
                       >
                         {customer.enabled ? "Disable" : "Enable"}
                       </button>
@@ -90,6 +125,15 @@ const AdminCustomers = () => {
           </table>
           {customers.length === 0 && <p className="admin-empty">No customer accounts have registered yet.</p>}
         </div>
+        <PaginationBar
+          page={pageState.page}
+          totalPages={pageState.totalPages}
+          totalElements={pageState.totalElements}
+          first={pageState.first}
+          last={pageState.last}
+          label="Admin customers pagination"
+          onPageChange={setPage}
+        />
       </section>
       {selectedCustomer && (
         <section className="admin-panel customer-detail-panel">
@@ -107,11 +151,26 @@ const AdminCustomers = () => {
           {selectedCustomer.addresses.length === 0 && <p className="field-hint">No saved addresses.</p>}
           <h4>Order history</h4>
           {selectedCustomer.orders.map((order) => (
-            <p key={order.id}>#{order.id} · {order.status} · {new Date(order.createdAt).toLocaleDateString()}</p>
+            <p key={order.id}>
+              #{order.id} · {order.status} · {formatCurrency(order.total)} · {formatDate(order.createdAt)}
+            </p>
           ))}
           {selectedCustomer.orders.length === 0 && <p className="field-hint">No orders yet.</p>}
         </section>
       )}
+      <ConfirmDialog
+        show={Boolean(customerToDisable)}
+        title="Disable customer account"
+        message={
+          customerToDisable
+            ? `Disable “${customerToDisable.fullName}” (${customerToDisable.email})? Their active sessions will be signed out immediately.`
+            : ""
+        }
+        confirmLabel="Disable account"
+        isBusy={isUpdating}
+        onCancel={() => setCustomerToDisable(null)}
+        onConfirm={() => customerToDisable && void applyEnabled(customerToDisable, false)}
+      />
     </section>
   );
 };

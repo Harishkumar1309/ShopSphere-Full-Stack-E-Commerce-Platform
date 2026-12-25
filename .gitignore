@@ -10,15 +10,21 @@ node_modules/
 dist/
 *.local
 
-# Environment & Secrets
+# Environment & secrets
 .env
 .env.*
 !.env.example
+*.pem
+*.key
 
-# Local tooling / IDE / OS
+# IDE & tooling
 .github/modernize/
 .idea/
 .vscode/
 *.iml
+.tsupgrader/
+
+# OS & logs
 .DS_Store
 Thumbs.db
+*.log

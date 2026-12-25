@@ -5,17 +5,14 @@ import AppContext from "../Context/Context";
 import CheckoutPopup from "./CheckoutPopup";
 import placeholderImage from "../assets/product-placeholder.svg";
 import { useAuth } from "../Context/useAuth";
-
-const formatPrice = (price) =>
-  new Intl.NumberFormat(undefined, {
-    style: "currency",
-    currency: "INR",
-    maximumFractionDigits: 0,
-  }).format(price);
+import { extractApiError } from "../utils/apiError";
+import { formatCurrency } from "../utils/formatters";
 
 const Cart = () => {
   const {
     cart,
+    cartNotice,
+    clearCartNotice,
     removeFromCart,
     updateCartQuantity,
     clearCart,
@@ -64,7 +61,15 @@ const Cart = () => {
     };
   }, [user]);
 
+  const hasUnavailableItems = cart.some(
+    (item) => !item.productAvailable || Number(item.stockQuantity) < item.quantity
+  );
+
   const handleCheckout = async () => {
+    if (hasUnavailableItems) {
+      setCheckoutError("Remove or adjust unavailable items before placing your order.");
+      return;
+    }
     if (!selectedAddressId) {
       setCheckoutError("Choose a delivery address before placing your order.");
       return;
@@ -87,11 +92,7 @@ const Cart = () => {
       setShowModal(false);
       setConfirmation("Demo order confirmed. No payment was processed.");
     } catch (error) {
-      const message =
-        error.response?.data?.message ||
-        error.response?.data ||
-        "Checkout failed. Your cart has been kept.";
-      setCheckoutError(String(message));
+      setCheckoutError(extractApiError(error, "Checkout failed. Your cart has been kept."));
     } finally {
       setIsSubmitting(false);
     }
@@ -102,7 +103,22 @@ const Cart = () => {
       <section className="shopping-cart" aria-labelledby="cart-title">
         <h1 id="cart-title" className="cart-title">Shopping cart</h1>
         {confirmation && (
-          <p role="status" className="notice notice-success">{confirmation}</p>
+          <div role="status" className="notice notice-success cart-confirmation">
+            <span>{confirmation}</span>
+            {user?.role === "CUSTOMER" && (
+              <Link className="btn btn-sm btn-outline-primary" to="/orders">
+                View my orders
+              </Link>
+            )}
+          </div>
+        )}
+        {cartNotice && (
+          <p role="status" className="notice notice-error">
+            {cartNotice}{" "}
+            <button type="button" className="btn btn-sm btn-link p-0 align-baseline" onClick={clearCartNotice}>
+              Dismiss
+            </button>
+          </p>
         )}
         {checkoutError && (
           <p role="alert" className="notice notice-error">{checkoutError}</p>
@@ -134,7 +150,12 @@ const Cart = () => {
                   <div className="cart-item-description">
                     <strong>{item.name}</strong>
                     <span>{item.brand}</span>
-                    <span>{formatPrice(item.price)} each</span>
+                    <span>{formatCurrency(item.price)} each</span>
+                    {(!item.productAvailable || Number(item.stockQuantity) < 1) ? (
+                      <span className="text-danger">Currently unavailable — remove to check out.</span>
+                    ) : Number(item.stockQuantity) < item.quantity ? (
+                      <span className="text-danger">Only {item.stockQuantity} left in stock.</span>
+                    ) : null}
                   </div>
                   <div className="quantity-control" aria-label={`Quantity for ${item.name}`}>
                     <button
@@ -162,7 +183,7 @@ const Cart = () => {
                     </button>
                   </div>
                   <strong className="cart-line-total">
-                    {formatPrice(Number(item.price) * item.quantity)}
+                    {formatCurrency(Number(item.price) * item.quantity)}
                   </strong>
                   <button
                     type="button"
@@ -177,7 +198,7 @@ const Cart = () => {
             </ul>
             <div className="cart-summary">
               <strong>Total</strong>
-              <strong>{formatPrice(totalPrice)}</strong>
+              <strong>{formatCurrency(totalPrice)}</strong>
             </div>
             <button
               type="button"
@@ -190,11 +211,13 @@ const Cart = () => {
                   setShowModal(true);
                 }
               }}
-              disabled={isAuthLoading || user?.role === "ADMIN"}
+              disabled={isAuthLoading || user?.role === "ADMIN" || hasUnavailableItems}
             >
               {isAuthLoading
                 ? "Checking account…"
-                : user?.role === "CUSTOMER"
+                : hasUnavailableItems
+                  ? "Adjust unavailable items to checkout"
+                  : user?.role === "CUSTOMER"
                   ? "Continue to checkout"
                   : user?.role === "ADMIN"
                     ? "Checkout is for customer accounts"
@@ -208,8 +231,9 @@ const Cart = () => {
         show={showModal}
         handleClose={() => setShowModal(false)}
         cartItems={cart}
-        totalPrice={formatPrice(totalPrice)}
+        totalPrice={formatCurrency(totalPrice)}
         addresses={addresses}
+        addressError={addressError}
         selectedAddressId={selectedAddressId}
         onSelectAddress={setSelectedAddressId}
         handleCheckout={handleCheckout}

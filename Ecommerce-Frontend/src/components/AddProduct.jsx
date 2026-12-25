@@ -4,6 +4,8 @@ import axios from "../axios";
 import AppContext from "../Context/Context";
 import { DEFAULT_CATEGORIES } from "../constants/categories";
 import { buildProductSpecifications } from "../utils/productSpecifications";
+import { IMAGE_ACCEPT_ATTR, validateProductImage } from "../utils/productImageValidation";
+import { extractApiError } from "../utils/apiError";
 
 const initialProduct = {
   name: "",
@@ -63,8 +65,9 @@ const AddProduct = () => {
 
   const handleSubmit = async (event) => {
     event.preventDefault();
-    if (!image) {
-      setError("Choose a product image before submitting.");
+    const imageError = validateProductImage(image);
+    if (imageError) {
+      setError(imageError);
       return;
     }
 
@@ -113,8 +116,10 @@ const AddProduct = () => {
     } catch (requestError) {
       console.error("Could not add product:", requestError);
       setError(
-        requestError.response?.data?.message ||
+        extractApiError(
+          requestError,
           "Product could not be added. Check the information and try again."
+        )
       );
     } finally {
       setIsSubmitting(false);
@@ -333,11 +338,12 @@ const AddProduct = () => {
                 event.preventDefault();
                 const file = event.dataTransfer.files?.[0];
                 if (file) {
-                  if (file.type.startsWith("image/")) {
+                  const imageError = validateProductImage(file);
+                  if (!imageError) {
                     setImage(file);
                     setError("");
                   } else {
-                    setError("Choose a valid image file.");
+                    setError(imageError);
                   }
                 }
               }}
@@ -347,13 +353,16 @@ const AddProduct = () => {
                 id="product-image"
                 className="visually-hidden"
                 type="file"
-                accept="image/*"
+                accept={IMAGE_ACCEPT_ATTR}
                 onChange={(event) => {
                   const file = event.target.files?.[0];
-                  if (file && !file.type.startsWith("image/")) {
-                    setError("Choose a valid image file.");
-                    setImage(null);
-                    return;
+                  if (file) {
+                    const imageError = validateProductImage(file);
+                    if (imageError) {
+                      setError(imageError);
+                      setImage(null);
+                      return;
+                    }
                   }
                   setError("");
                   setImage(file ?? null);
@@ -396,7 +405,7 @@ const AddProduct = () => {
               </span>
             </label>
             <div className="form-actions">
-              <Link className="btn btn-link form-cancel-button" to="/">
+              <Link className="btn btn-link form-cancel-button" to="/admin/products">
                 Cancel
               </Link>
               <button

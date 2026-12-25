@@ -4,15 +4,21 @@ import axios from "../axios";
 import AppContext from "../Context/Context";
 import placeholderImage from "../assets/product-placeholder.svg";
 import { useAuth } from "../Context/useAuth";
+import ConfirmDialog from "./ConfirmDialog";
+import { extractApiError } from "../utils/apiError";
+import { formatCurrency, formatDate } from "../utils/formatters";
+import { useNotifications } from "../Context/useNotifications";
 
 const Product = () => {
   const { id } = useParams();
   const { addToCart, removeFromCart, refreshData } = useContext(AppContext);
   const { user } = useAuth();
+  const { notify } = useNotifications();
   const [product, setProduct] = useState(null);
   const [error, setError] = useState("");
   const [message, setMessage] = useState("");
   const [isDeleting, setIsDeleting] = useState(false);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -44,9 +50,11 @@ const Product = () => {
       await axios.delete(`/product/${id}`);
       removeFromCart(id);
       await refreshData();
+      setShowDeleteConfirm(false);
       navigate("/");
     } catch (requestError) {
-      setError("Could not delete this product. Please try again.");
+      setShowDeleteConfirm(false);
+      setError(extractApiError(requestError, "Could not delete this product. Please try again."));
       console.error("Could not delete product:", requestError);
     } finally {
       setIsDeleting(false);
@@ -63,9 +71,7 @@ const Product = () => {
   const imageUrl = product.imageName
     ? `${axios.defaults.baseURL}/product/${product.id}/image`
     : placeholderImage;
-  const releaseDate = product.releaseDate
-    ? new Date(product.releaseDate).toLocaleDateString()
-    : "Not specified";
+  const releaseDate = formatDate(product.releaseDate);
   const canAdd = product.productAvailable && product.stockQuantity > 0;
 
   return (
@@ -86,13 +92,7 @@ const Product = () => {
           <p className="product-brand">{product.brand}</p>
           {product.model && <p className="product-model">Model: {product.model}</p>}
           <p>{product.description}</p>
-          <p className="product-price">
-            {new Intl.NumberFormat(undefined, {
-              style: "currency",
-              currency: "INR",
-              maximumFractionDigits: 0,
-            }).format(product.price)}
-          </p>
+          <p className="product-price">{formatCurrency(product.price)}</p>
           <p>Stock available: {product.stockQuantity}</p>
           <p>Listed: {releaseDate}</p>
           {product.specifications && (
@@ -111,20 +111,23 @@ const Product = () => {
           {message && <p className="notice notice-success" role="status">{message}</p>}
           {error && <p className="notice notice-error" role="alert">{error}</p>}
           <div className="product-actions">
-            <button
-              className="btn btn-primary"
-              type="button"
-              disabled={!canAdd}
-              onClick={() =>
-                setMessage(
-                  addToCart(product)
+            {user?.role !== "ADMIN" && (
+              <button
+                className="btn btn-primary"
+                type="button"
+                disabled={!canAdd}
+                onClick={() => {
+                  const added = addToCart(product);
+                  const text = added
                     ? `${product.name} added to cart.`
-                    : "This product is unavailable or at its stock limit."
-                )
-              }
-            >
-              {canAdd ? "Add to cart" : "Out of stock"}
-            </button>
+                    : "This product is unavailable or at its stock limit.";
+                  setMessage(text);
+                  notify(text, { type: added ? "success" : "error" });
+                }}
+              >
+                {canAdd ? "Add to cart" : "Out of stock"}
+              </button>
+            )}
             {user?.role === "ADMIN" && (
               <>
                 <button
@@ -138,7 +141,7 @@ const Product = () => {
                   className="btn btn-outline-danger"
                   type="button"
                   disabled={isDeleting}
-                  onClick={() => void deleteProduct()}
+                  onClick={() => setShowDeleteConfirm(true)}
                 >
                   {isDeleting ? "Deleting…" : "Delete product"}
                 </button>
@@ -147,6 +150,15 @@ const Product = () => {
           </div>
         </div>
       </article>
+      <ConfirmDialog
+        show={showDeleteConfirm}
+        title="Delete product"
+        message={`Delete “${product.name}”? This cannot be undone.`}
+        confirmLabel="Delete product"
+        isBusy={isDeleting}
+        onCancel={() => setShowDeleteConfirm(false)}
+        onConfirm={() => void deleteProduct()}
+      />
     </main>
   );
 };

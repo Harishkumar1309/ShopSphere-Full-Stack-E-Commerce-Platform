@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import API from "../axios";
+import { useAuth } from "../Context/useAuth";
+import ConfirmDialog from "./ConfirmDialog";
+import { extractApiError } from "../utils/apiError";
 
 const EMPTY_ADDRESS = {
   label: "Home",
@@ -15,14 +18,24 @@ const EMPTY_ADDRESS = {
 };
 
 const CustomerProfile = () => {
+  const { refreshUser } = useAuth();
   const [profile, setProfile] = useState({ fullName: "", email: "", phone: "" });
   const [addresses, setAddresses] = useState([]);
   const [addressDraft, setAddressDraft] = useState(EMPTY_ADDRESS);
   const [editingAddressId, setEditingAddressId] = useState(null);
-  const [passwordDraft, setPasswordDraft] = useState({ currentPassword: "", newPassword: "" });
+  const [passwordDraft, setPasswordDraft] = useState({
+    currentPassword: "",
+    newPassword: "",
+    confirmPassword: "",
+  });
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [isLoading, setIsLoading] = useState(true);
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+  const [isSavingPassword, setIsSavingPassword] = useState(false);
+  const [isSavingAddress, setIsSavingAddress] = useState(false);
+  const [addressToDelete, setAddressToDelete] = useState(null);
+  const [isDeletingAddress, setIsDeletingAddress] = useState(false);
 
   const loadAccount = useCallback(async () => {
     setIsLoading(true);
@@ -39,7 +52,7 @@ const CustomerProfile = () => {
       });
       setAddresses(addressResponse.data);
     } catch (requestError) {
-      setError(requestError.response?.data?.detail || "Your account details could not be loaded.");
+      setError(extractApiError(requestError, "Your account details could not be loaded."));
     } finally {
       setIsLoading(false);
     }
@@ -51,6 +64,8 @@ const CustomerProfile = () => {
 
   const submitProfile = async (event) => {
     event.preventDefault();
+    if (isSavingProfile) return;
+    setIsSavingProfile(true);
     setError("");
     setMessage("");
     try {
@@ -59,27 +74,43 @@ const CustomerProfile = () => {
         phone: profile.phone,
       });
       setProfile((current) => ({ ...current, ...response.data }));
+      await refreshUser();
       setMessage("Profile details saved.");
     } catch (requestError) {
-      setError(requestError.response?.data?.detail || "Profile details could not be saved.");
+      setError(extractApiError(requestError, "Profile details could not be saved."));
+    } finally {
+      setIsSavingProfile(false);
     }
   };
 
   const submitPassword = async (event) => {
     event.preventDefault();
+    if (isSavingPassword) return;
     setError("");
     setMessage("");
+    if (passwordDraft.newPassword !== passwordDraft.confirmPassword) {
+      setError("New password and confirmation do not match.");
+      return;
+    }
+    setIsSavingPassword(true);
     try {
-      await API.put("/me/password", passwordDraft);
-      setPasswordDraft({ currentPassword: "", newPassword: "" });
-      setMessage("Password updated successfully.");
+      await API.put("/me/password", {
+        currentPassword: passwordDraft.currentPassword,
+        newPassword: passwordDraft.newPassword,
+      });
+      setPasswordDraft({ currentPassword: "", newPassword: "", confirmPassword: "" });
+      setMessage("Password updated successfully. Other active sessions have been signed out.");
     } catch (requestError) {
-      setError(requestError.response?.data?.detail || "Password could not be updated.");
+      setError(extractApiError(requestError, "Password could not be updated."));
+    } finally {
+      setIsSavingPassword(false);
     }
   };
 
   const submitAddress = async (event) => {
     event.preventDefault();
+    if (isSavingAddress) return;
+    setIsSavingAddress(true);
     setError("");
     setMessage("");
     try {
@@ -93,7 +124,14 @@ const CustomerProfile = () => {
       await loadAccount();
       setMessage("Delivery address saved.");
     } catch (requestError) {
-      setError(requestError.response?.data?.detail || "Delivery address could not be saved.");
+      if (requestError.response?.status === 404 && editingAddressId) {
+        setEditingAddressId(null);
+        setAddressDraft(EMPTY_ADDRESS);
+        await loadAccount();
+      }
+      setError(extractApiError(requestError, "Delivery address could not be saved."));
+    } finally {
+      setIsSavingAddress(false);
     }
   };
 
@@ -113,14 +151,26 @@ const CustomerProfile = () => {
     });
   };
 
-  const deleteAddress = async (id) => {
+  const confirmDeleteAddress = async () => {
+    if (!addressToDelete || isDeletingAddress) return;
+    setIsDeletingAddress(true);
     setError("");
+    setMessage("");
     try {
+      const id = addressToDelete.id;
       await API.delete(`/addresses/${id}`);
-      setAddresses((current) => current.filter((address) => address.id !== id));
+      if (editingAddressId === id) {
+        setEditingAddressId(null);
+        setAddressDraft(EMPTY_ADDRESS);
+      }
+      setAddressToDelete(null);
+      await loadAccount();
       setMessage("Delivery address removed.");
     } catch (requestError) {
-      setError(requestError.response?.data?.detail || "Delivery address could not be removed.");
+      setAddressToDelete(null);
+      setError(extractApiError(requestError, "Delivery address could not be removed."));
+    } finally {
+      setIsDeletingAddress(false);
     }
   };
 
@@ -170,7 +220,9 @@ const CustomerProfile = () => {
                 maxLength={40}
               />
             </label>
-            <button className="btn btn-primary" type="submit">Save profile</button>
+            <button className="btn btn-primary" type="submit" disabled={isSavingProfile}>
+              {isSavingProfile ? "Saving…" : "Save profile"}
+            </button>
           </form>
 
           <h2 className="profile-section-title">Change password</h2>
@@ -204,7 +256,24 @@ const CustomerProfile = () => {
               />
               <span className="field-hint">Use at least 12 characters.</span>
             </label>
-            <button className="btn btn-outline-primary" type="submit">Update password</button>
+            <label>
+              Confirm new password
+              <input
+                className="form-control"
+                type="password"
+                autoComplete="new-password"
+                value={passwordDraft.confirmPassword}
+                onChange={(event) =>
+                  setPasswordDraft((current) => ({ ...current, confirmPassword: event.target.value }))
+                }
+                required
+                minLength={12}
+                maxLength={72}
+              />
+            </label>
+            <button className="btn btn-outline-primary" type="submit" disabled={isSavingPassword}>
+              {isSavingPassword ? "Updating…" : "Update password"}
+            </button>
           </form>
         </section>
 
@@ -225,7 +294,12 @@ const CustomerProfile = () => {
                   <button className="btn btn-sm btn-outline-primary" type="button" onClick={() => editAddress(address)}>
                     Edit
                   </button>
-                  <button className="btn btn-sm btn-outline-danger" type="button" onClick={() => void deleteAddress(address.id)}>
+                  <button
+                    className="btn btn-sm btn-outline-danger"
+                    type="button"
+                    disabled={isDeletingAddress}
+                    onClick={() => setAddressToDelete(address)}
+                  >
                     Remove
                   </button>
                 </div>
@@ -294,7 +368,7 @@ const CustomerProfile = () => {
                   value={addressDraft[field]}
                   onChange={(event) => setAddressDraft((current) => ({ ...current, [field]: event.target.value }))}
                   required
-                  maxLength={field === "postalCode" ? 20 : 100}
+                  maxLength={field === "postalCode" ? 20 : field === "country" ? 80 : 100}
                 />
               </label>
             ))}
@@ -321,13 +395,26 @@ const CustomerProfile = () => {
                   Cancel edit
                 </button>
               )}
-              <button className="btn btn-primary" type="submit">
-                {editingAddressId ? "Save address" : "Add address"}
+              <button className="btn btn-primary" type="submit" disabled={isSavingAddress}>
+                {isSavingAddress ? "Saving…" : editingAddressId ? "Save address" : "Add address"}
               </button>
             </div>
           </form>
         </section>
       </div>
+      <ConfirmDialog
+        show={Boolean(addressToDelete)}
+        title="Remove delivery address"
+        message={
+          addressToDelete
+            ? `Remove “${addressToDelete.label}” (${addressToDelete.line1})?`
+            : ""
+        }
+        confirmLabel="Remove address"
+        isBusy={isDeletingAddress}
+        onCancel={() => setAddressToDelete(null)}
+        onConfirm={() => void confirmDeleteAddress()}
+      />
     </main>
   );
 };

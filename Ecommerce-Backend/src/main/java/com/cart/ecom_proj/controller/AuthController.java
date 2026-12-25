@@ -6,6 +6,7 @@ import com.cart.ecom_proj.dto.ApiDtos.UserView;
 import com.cart.ecom_proj.model.AccountRole;
 import com.cart.ecom_proj.model.CustomerAccount;
 import com.cart.ecom_proj.repo.CustomerAccountRepo;
+import com.cart.ecom_proj.security.AuthRateLimiter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
@@ -28,28 +29,32 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.security.Principal;
-import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Map;
 
 @RestController
 @RequestMapping("/api/auth")
 public class AuthController {
+    public static final String SESSION_VERSION_ATTRIBUTE = "SHOPSPHERE_SESSION_VERSION";
+
     private final CustomerAccountRepo accountRepo;
     private final PasswordEncoder passwordEncoder;
     private final AuthenticationManager authenticationManager;
     private final SecurityContextRepository securityContextRepository;
+    private final AuthRateLimiter authRateLimiter;
 
     public AuthController(
             CustomerAccountRepo accountRepo,
             PasswordEncoder passwordEncoder,
             AuthenticationManager authenticationManager,
-            SecurityContextRepository securityContextRepository
+            SecurityContextRepository securityContextRepository,
+            AuthRateLimiter authRateLimiter
     ) {
         this.accountRepo = accountRepo;
         this.passwordEncoder = passwordEncoder;
         this.authenticationManager = authenticationManager;
         this.securityContextRepository = securityContextRepository;
+        this.authRateLimiter = authRateLimiter;
     }
 
     @GetMapping("/csrf")
@@ -59,9 +64,12 @@ public class AuthController {
 
     @PostMapping("/register")
     @org.springframework.web.bind.annotation.ResponseStatus(HttpStatus.CREATED)
-    public UserView register(@Valid @RequestBody RegisterRequest request) {
+    public UserView register(
+            @Valid @RequestBody RegisterRequest request,
+            HttpServletRequest servletRequest
+    ) {
+        authRateLimiter.checkAndRecordRegistration(servletRequest);
         String email = request.email().trim().toLowerCase(Locale.ROOT);
-        validateBcryptPasswordLength(request.password());
         if (accountRepo.existsByEmailIgnoreCase(email)) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "An account with this email already exists.");
         }
@@ -81,29 +89,34 @@ public class AuthController {
             HttpServletRequest servletRequest,
             HttpServletResponse servletResponse
     ) {
+        String normalizedEmail = request.email().trim().toLowerCase(Locale.ROOT);
+        authRateLimiter.checkLoginAllowed(servletRequest, normalizedEmail);
+
         Authentication authentication;
         try {
             authentication = authenticationManager.authenticate(
-                    new UsernamePasswordAuthenticationToken(
-                            request.email().trim().toLowerCase(Locale.ROOT),
-                            request.password()
-                    )
+                    new UsernamePasswordAuthenticationToken(normalizedEmail, request.password())
             );
         } catch (AuthenticationException exception) {
+            authRateLimiter.recordFailedLogin(servletRequest, normalizedEmail);
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Email or password is incorrect.");
         }
+
+        authRateLimiter.recordSuccessfulLogin(servletRequest, normalizedEmail);
+
+        CustomerAccount account = accountRepo.findByEmailIgnoreCase(authentication.getName())
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
 
         if (servletRequest.getSession(false) != null) {
             servletRequest.changeSessionId();
         }
+        servletRequest.getSession(true).setAttribute(SESSION_VERSION_ATTRIBUTE, account.getSessionVersion());
         SecurityContext context = SecurityContextHolder.createEmptyContext();
         context.setAuthentication(authentication);
         SecurityContextHolder.setContext(context);
         securityContextRepository.saveContext(context, servletRequest, servletResponse);
 
-        return accountRepo.findByEmailIgnoreCase(authentication.getName())
-                .map(AuthController::toView)
-                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED));
+        return toView(account);
     }
 
     @PostMapping("/logout")
@@ -132,14 +145,5 @@ public class AuthController {
                 account.getRole(),
                 account.isEnabled()
         );
-    }
-
-    static void validateBcryptPasswordLength(String password) {
-        if (password.getBytes(StandardCharsets.UTF_8).length > 72) {
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Password must not exceed 72 UTF-8 bytes."
-            );
-        }
     }
 }

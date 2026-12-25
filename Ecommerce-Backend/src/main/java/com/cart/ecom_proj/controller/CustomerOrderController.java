@@ -2,21 +2,24 @@ package com.cart.ecom_proj.controller;
 
 import com.cart.ecom_proj.dto.ApiDtos.CheckoutRequest;
 import com.cart.ecom_proj.dto.ApiDtos.OrderView;
+import com.cart.ecom_proj.dto.ApiDtos.PageResponse;
 import com.cart.ecom_proj.model.CustomerAccount;
 import com.cart.ecom_proj.service.CurrentAccountService;
 import com.cart.ecom_proj.service.OrderService;
+import com.cart.ecom_proj.service.PaginationUtils;
 import jakarta.validation.Valid;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.security.Principal;
-import java.util.List;
 
 @RestController
 public class CustomerOrderController {
@@ -36,8 +39,13 @@ public class CustomerOrderController {
     }
 
     @GetMapping("/api/orders")
-    public List<OrderView> orders(Principal principal) {
-        return orderService.ownOrders(currentAccountService.require(principal));
+    public PageResponse<OrderView> orders(
+            Principal principal,
+            @RequestParam(defaultValue = "0") int page,
+            @RequestParam(defaultValue = "20") int size
+    ) {
+        Pageable pageable = PaginationUtils.buildPageable(page, size, Sort.unsorted());
+        return orderService.ownOrders(currentAccountService.require(principal), pageable);
     }
 
     @GetMapping("/api/orders/{id}")

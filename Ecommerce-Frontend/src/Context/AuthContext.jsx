@@ -48,6 +48,9 @@ export const AuthProvider = ({ children }) => {
   }, [prepareCsrf, refreshUser]);
 
   useEffect(() => {
+    if (!user) {
+      return undefined;
+    }
     const refreshOnFocus = () => {
       if (document.visibilityState === "visible") {
         void refreshUser();
@@ -61,7 +64,7 @@ export const AuthProvider = ({ children }) => {
       window.removeEventListener("focus", refreshOnFocus);
       document.removeEventListener("visibilitychange", refreshOnFocus);
     };
-  }, [refreshUser]);
+  }, [refreshUser, user]);
 
   const login = useCallback(async (email, password) => {
     await prepareCsrf();

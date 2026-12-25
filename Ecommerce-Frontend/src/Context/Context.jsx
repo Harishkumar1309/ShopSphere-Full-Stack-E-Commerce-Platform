@@ -1,29 +1,15 @@
 import axios from "../axios";
-import { createContext, useCallback, useEffect, useState } from "react";
+import { createContext, useCallback, useEffect, useRef, useState } from "react";
+import { useAuth } from "./useAuth";
+import {
+  getCartStorageKey,
+  reconcileCartWithCatalog,
+  sanitizeCartItems,
+} from "../utils/cartState";
+import { fetchAllPages } from "../utils/pagination";
+import { safeGetJson, safeRemoveItem, safeSetJson } from "../utils/storage";
 
-const readStoredCart = () => {
-  try {
-    const storedCart = JSON.parse(localStorage.getItem("cart") ?? "[]");
-    return Array.isArray(storedCart)
-      ? storedCart
-          .filter(
-            (item) =>
-              item &&
-              Number.isInteger(Number(item.id)) &&
-              Number.isInteger(Number(item.quantity)) &&
-              Number(item.quantity) > 0
-          )
-          .map((item) => ({
-            ...item,
-            id: Number(item.id),
-            quantity: Number(item.quantity),
-          }))
-      : [];
-  } catch (error) {
-    console.error("Could not read the saved cart:", error);
-    return [];
-  }
-};
+const readStoredCart = (storageKey) => sanitizeCartItems(safeGetJson(storageKey, []));
 
 const AppContext = createContext({
   data: [],
@@ -31,6 +17,8 @@ const AppContext = createContext({
   isLoading: false,
   cart: [],
   cartCount: 0,
+  cartNotice: "",
+  clearCartNotice: () => {},
   addToCart: () => false,
   updateCartQuantity: () => {},
   removeFromCart: () => {},
@@ -39,14 +27,46 @@ const AppContext = createContext({
 });
 
 export const AppProvider = ({ children }) => {
+  const { user, isLoading: isAuthLoading } = useAuth();
   const [data, setData] = useState([]);
   const [isError, setIsError] = useState("");
   const [isLoading, setIsLoading] = useState(true);
-  const [cart, setCart] = useState(readStoredCart);
+  const [activeStorageKey, setActiveStorageKey] = useState("cart:guest");
+  const [cart, setCart] = useState(() => readStoredCart("cart:guest"));
+  const [cartNotice, setCartNotice] = useState("");
+  const previousUserIdRef = useRef(null);
+  const cartRef = useRef(cart);
+
+  useEffect(() => {
+    cartRef.current = cart;
+  }, [cart]);
+
+  // Isolate cart state per authenticated user and clear the previous user's stored cart on logout.
+  useEffect(() => {
+    if (isAuthLoading) {
+      return;
+    }
+    const nextUserId = user?.id ?? null;
+    const previousUserId = previousUserIdRef.current;
+    const nextKey = getCartStorageKey(user);
+
+    if (previousUserId !== null && nextUserId === null) {
+      safeRemoveItem(`cart:user:${previousUserId}`);
+      setCart([]);
+      setCartNotice("");
+    } else if (nextKey !== activeStorageKey) {
+      setCart(readStoredCart(nextKey));
+      setCartNotice("");
+    }
+
+    previousUserIdRef.current = nextUserId;
+    setActiveStorageKey(nextKey);
+  }, [activeStorageKey, isAuthLoading, user]);
 
   const addToCart = (product) => {
     const stock = Number(product?.stockQuantity);
     if (
+      user?.role === "ADMIN" ||
       !product?.productAvailable ||
       !Number.isInteger(stock) ||
       stock < 1
@@ -97,21 +117,26 @@ export const AppProvider = ({ children }) => {
     );
   };
 
-  const clearCart = () => setCart([]);
+  const clearCart = () => {
+    setCart([]);
+    setCartNotice("");
+  };
+
+  const clearCartNotice = () => setCartNotice("");
 
   const refreshData = useCallback(async () => {
     setIsLoading(true);
     try {
-      const response = await axios.get("/products");
-      setData(response.data);
-      setCart((currentCart) =>
-        currentCart.map((item) => {
-          const currentProduct = response.data.find(
-            (product) => String(product.id) === String(item.id)
-          );
-          return currentProduct ? { ...currentProduct, quantity: item.quantity } : item;
-        })
+      const products = await fetchAllPages(axios, "/products", { size: 100 });
+      setData(products);
+      const { nextCart, notice } = reconcileCartWithCatalog(
+        cartRef.current,
+        products
       );
+      setCart(nextCart);
+      if (notice) {
+        setCartNotice(notice);
+      }
       setIsError("");
     } catch (error) {
       setIsError(error.message);
@@ -138,12 +163,11 @@ export const AppProvider = ({ children }) => {
   }, [refreshData]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem("cart", JSON.stringify(cart));
-    } catch (error) {
-      console.error("Could not save the cart:", error);
+    if (isAuthLoading) {
+      return;
     }
-  }, [cart]);
+    safeSetJson(activeStorageKey, cart);
+  }, [activeStorageKey, cart, isAuthLoading]);
 
   const cartCount = cart.reduce((total, item) => total + item.quantity, 0);
 
@@ -155,6 +179,8 @@ export const AppProvider = ({ children }) => {
         isLoading,
         cart,
         cartCount,
+        cartNotice,
+        clearCartNotice,
         addToCart,
         updateCartQuantity,
         removeFromCart,

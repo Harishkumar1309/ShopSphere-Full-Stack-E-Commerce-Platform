@@ -1,5 +1,4 @@
 import "./App.css";
-import { useState } from "react";
 import Home from "./components/Home";
 import Navbar from "./components/Navbar";
 import Cart from "./components/Cart";
@@ -27,17 +26,11 @@ import AdminCustomers from "./components/AdminCustomers";
 import AdminInventory from "./components/AdminInventory";
 
 function App() {
-  const [selectedCategory, setSelectedCategory] = useState("");
-
-  const handleCategorySelect = (category) => {
-    setSelectedCategory(category);
-  };
-
   return (
     <BrowserRouter>
-      <Navbar onSelectCategory={handleCategorySelect} />
+      <Navbar />
       <Routes>
-        <Route path="/" element={<Home selectedCategory={selectedCategory} />} />
+        <Route path="/" element={<Home />} />
         <Route path="/product/:id" element={<Product />} />
         <Route path="/cart" element={<Cart />} />
         <Route path="/login" element={<AccountAccess mode="login" />} />

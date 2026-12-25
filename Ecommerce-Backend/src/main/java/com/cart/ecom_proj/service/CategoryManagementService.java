@@ -12,7 +12,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
-import java.util.Locale;
 
 @Service
 public class CategoryManagementService implements ApplicationRunner {
@@ -28,9 +27,9 @@ public class CategoryManagementService implements ApplicationRunner {
     @Transactional
     public void run(ApplicationArguments args) {
         productRepo.findDistinctCategories().forEach(name -> {
-            if (!categoryRepo.existsByNameIgnoreCase(name)) {
-                categoryRepo.save(new Category(name));
-            }
+            Category category = categoryRepo.findByNameIgnoreCase(name)
+                    .orElseGet(() -> categoryRepo.save(new Category(name)));
+            productRepo.linkProductsToCategory(category, name);
         });
     }
 
@@ -53,24 +52,24 @@ public class CategoryManagementService implements ApplicationRunner {
 
     @Transactional
     public CategoryView rename(Long id, String name) {
-        Category category = requireCategory(id);
+        Category category = requireCategoryForUpdate(id);
         String normalized = normalize(name);
         if (categoryRepo.findByNameIgnoreCase(normalized)
                 .filter(existing -> !existing.getId().equals(id))
                 .isPresent()) {
             throw new ResponseStatusException(HttpStatus.CONFLICT, "That category already exists.");
         }
-        String oldName = category.getName();
         category.setName(normalized);
         categoryRepo.save(category);
-        productRepo.renameCategory(oldName, normalized);
+        productRepo.renameCategoryByEntityId(id, normalized);
         return toView(category);
     }
 
     @Transactional
     public void delete(Long id) {
-        Category category = requireCategory(id);
-        if (productRepo.countByCategoryIgnoreCase(category.getName()) > 0) {
+        Category category = requireCategoryForUpdate(id);
+        if (productRepo.countByCategoryEntity_Id(id) > 0
+                || productRepo.countByCategoryIgnoreCase(category.getName()) > 0) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
                     "Move or remove products in this category before deleting it."
@@ -79,8 +78,8 @@ public class CategoryManagementService implements ApplicationRunner {
         categoryRepo.delete(category);
     }
 
-    private Category requireCategory(Long id) {
-        return categoryRepo.findById(id)
+    private Category requireCategoryForUpdate(Long id) {
+        return categoryRepo.findByIdForUpdate(id)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Category not found."));
     }
 

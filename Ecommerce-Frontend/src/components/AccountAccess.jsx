@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../Context/useAuth";
+import { extractApiError } from "../utils/apiError";
 
 const AccountAccess = ({ mode }) => {
   const isRegister = mode === "register";
@@ -28,10 +29,10 @@ const AccountAccess = ({ mode }) => {
       navigate(user.role === "ADMIN" ? "/admin" : destination || "/", { replace: true });
     } catch (requestError) {
       setError(
-        requestError.response?.data?.detail ||
-        requestError.response?.data?.message ||
-        requestError.response?.data ||
-        "We could not complete sign-in. Please check your details and try again."
+        extractApiError(
+          requestError,
+          "We could not complete sign-in. Please check your details and try again."
+        )
       );
     } finally {
       setIsSubmitting(false);

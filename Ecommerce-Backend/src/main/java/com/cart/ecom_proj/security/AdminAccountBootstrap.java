@@ -3,6 +3,7 @@ package com.cart.ecom_proj.security;
 import com.cart.ecom_proj.model.AccountRole;
 import com.cart.ecom_proj.model.CustomerAccount;
 import com.cart.ecom_proj.repo.CustomerAccountRepo;
+import com.cart.ecom_proj.validation.BcryptPasswordValidator;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Bean;
@@ -28,15 +29,13 @@ public class AdminAccountBootstrap {
             }
             if (email.isEmpty()
                     || !email.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$")
-                    || password == null
-                    || password.isBlank()
-                    || password.length() < 12
-                    || password.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 72) {
+                    || !BcryptPasswordValidator.isValidPassword(password)) {
                 throw new IllegalStateException(
-                        "Set both SHOPSPHERE_ADMIN_EMAIL and a SHOPSPHERE_ADMIN_PASSWORD of at least 12 characters."
+                        "Set both SHOPSPHERE_ADMIN_EMAIL and a SHOPSPHERE_ADMIN_PASSWORD (min 12 chars, max 72 UTF-8 bytes)."
                 );
             }
 
+            // If an administrator account already exists for this email, startup leaves its credentials unchanged.
             var existing = accountRepo.findByEmailIgnoreCase(email);
             if (existing.isPresent()) {
                 if (existing.get().getRole() != AccountRole.ADMIN) {

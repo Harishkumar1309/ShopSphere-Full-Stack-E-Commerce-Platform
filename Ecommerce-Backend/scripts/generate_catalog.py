@@ -269,7 +269,7 @@ def build_catalog():
 def write_seed_sql(catalog, path):
     columns = (
         "name, model, specifications, description, brand, price, category, "
-        "release_date, product_available, stock_quantity, image_name, image_type, image_date"
+        "release_date, product_available, stock_quantity, image_name, image_type"
     )
     rows = []
     for product in catalog:
@@ -285,7 +285,6 @@ def write_seed_sql(catalog, path):
             sql_string(product["releaseDate"]),
             "TRUE" if product["productAvailable"] else "FALSE",
             str(product["stockQuantity"]),
-            "NULL",
             "NULL",
             "NULL",
         ]
@@ -317,7 +316,7 @@ def main():
     ):
         raise ValueError("The electronics catalog cannot contain unrelated vehicle listings")
 
-    (resources / "products.json").write_text(
+    (Path(__file__).resolve().parent / "products.json").write_text(
         json.dumps(catalog, ensure_ascii=False, indent=2) + "\n",
         encoding="utf-8",
     )

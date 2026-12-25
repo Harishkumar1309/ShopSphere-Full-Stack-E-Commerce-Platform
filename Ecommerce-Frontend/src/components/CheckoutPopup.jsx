@@ -1,5 +1,6 @@
 import { Modal, Button } from "react-bootstrap";
 import { Link } from "react-router-dom";
+import { formatCurrency } from "../utils/formatters";
 
 const CheckoutPopup = ({
   show,
@@ -7,6 +8,7 @@ const CheckoutPopup = ({
   cartItems,
   totalPrice,
   addresses,
+  addressError,
   selectedAddressId,
   onSelectAddress,
   handleCheckout,
@@ -19,7 +21,9 @@ const CheckoutPopup = ({
     </Modal.Header>
     <Modal.Body>
       <p>Review your items and delivery details. This demo does not collect payment.</p>
-      {addresses.length > 0 ? (
+      {addressError ? (
+        <p className="notice notice-error" role="alert">{addressError}</p>
+      ) : addresses.length > 0 ? (
         <label className="checkout-address-select">
           Deliver to
           <select
@@ -43,13 +47,7 @@ const CheckoutPopup = ({
         {cartItems.map((item) => (
           <li key={item.id}>
             <span>{item.name} × {item.quantity}</span>
-            <strong>
-              {new Intl.NumberFormat(undefined, {
-                style: "currency",
-                currency: "INR",
-                maximumFractionDigits: 0,
-              }).format(Number(item.price) * item.quantity)}
-            </strong>
+            <strong>{formatCurrency(Number(item.price) * item.quantity)}</strong>
           </li>
         ))}
       </ul>
@@ -63,7 +61,7 @@ const CheckoutPopup = ({
       <Button
         variant="primary"
         onClick={handleCheckout}
-        disabled={isSubmitting || addresses.length === 0}
+        disabled={isSubmitting || Boolean(addressError) || addresses.length === 0}
       >
         {isSubmitting ? "Confirming…" : "Confirm demo order"}
       </Button>

@@ -1,19 +1,25 @@
 import { useContext, useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import axios from "../axios";
 import AppContext from "../Context/Context";
 import placeholderImage from "../assets/product-placeholder.svg";
 import { DEFAULT_CATEGORIES } from "../constants/categories";
-import { parseProductSpecifications } from "../utils/productSpecifications";
+import { buildProductSpecifications } from "../utils/productSpecifications";
+import { IMAGE_ACCEPT_ATTR, validateProductImage } from "../utils/productImageValidation";
+import { extractApiError } from "../utils/apiError";
 
 const toDraft = (current) => ({
-  ...current,
+  name: current.name ?? "",
   model: current.model ?? "",
-  specifications: JSON.stringify(
-    current.specifications ?? { size: "", color: "", features: [] },
-    null,
-    2
-  ),
+  brand: current.brand ?? "",
+  description: current.description ?? "",
+  category: current.category ?? "",
+  price: current.price ?? "",
+  size: current.specifications?.size ?? "",
+  color: current.specifications?.color ?? "",
+  features: Array.isArray(current.specifications?.features)
+    ? current.specifications.features.join("\n")
+    : "",
   releaseDate: current.releaseDate?.slice(0, 10) ?? "",
 });
 
@@ -44,7 +50,7 @@ const UpdateProduct = () => {
       } catch (requestError) {
         if (active) {
           console.error("Could not load product for editing:", requestError);
-          setError("Product details could not be loaded.");
+          setError(extractApiError(requestError, "Product details could not be loaded."));
         }
       }
     };
@@ -94,9 +100,17 @@ const UpdateProduct = () => {
 
   const handleSubmit = async (event) => {
     event.preventDefault();
+    if (image) {
+      const imageError = validateProductImage(image);
+      if (imageError) {
+        setError(imageError);
+        return;
+      }
+    }
+
     let specifications;
     try {
-      specifications = parseProductSpecifications(draft.specifications);
+      specifications = buildProductSpecifications(draft);
     } catch (validationError) {
       setError(validationError.message);
       return;
@@ -108,22 +122,35 @@ const UpdateProduct = () => {
     const formData = new FormData();
     formData.append(
       "product",
-      new Blob([JSON.stringify({ ...draft, specifications })], { type: "application/json" })
+      new Blob(
+        [
+          JSON.stringify({
+            name: draft.name,
+            model: draft.model,
+            brand: draft.brand,
+            description: draft.description,
+            specifications,
+            price: Number(draft.price),
+            category: draft.category,
+            releaseDate: draft.releaseDate,
+          }),
+        ],
+        { type: "application/json" }
+      )
     );
     if (image) {
       formData.append("imageFile", image);
     }
     try {
-      await axios.put(`/product/${id}`, formData);
+      const response = await axios.put(`/product/${id}`, formData);
       setMessage("Product updated successfully.");
       await refreshData();
-      const response = await axios.get(`/product/${id}`);
       setProduct(response.data);
       setDraft(toDraft(response.data));
       setImage(null);
     } catch (requestError) {
       console.error("Could not update product:", requestError);
-      setError("Product could not be updated. Please try again.");
+      setError(extractApiError(requestError, "Product could not be updated. Please try again."));
     } finally {
       setIsSubmitting(false);
     }
@@ -145,6 +172,10 @@ const UpdateProduct = () => {
     <main className="page-content product-form-page">
       <section className="product-form-card">
         <h1>Update product</h1>
+        <p className="field-hint mb-3">
+          Stock quantity and store availability are managed separately under{" "}
+          <Link to="/admin/inventory">Inventory</Link>.
+        </p>
         {message && <p className="notice notice-success" role="status">{message}</p>}
         {error && <p className="notice notice-error" role="alert">{error}</p>}
         <form className="product-form" onSubmit={handleSubmit}>
@@ -181,16 +212,51 @@ const UpdateProduct = () => {
               maxLength={100}
             />
           </label>
-          <label className="form-field-wide">
-            Specifications (JSON)
-            <textarea
-              className="form-control"
-              name="specifications"
-              value={draft.specifications}
+          <label>
+            Category
+            <select
+              className="form-select"
+              name="category"
+              value={draft.category}
               onChange={updateField}
               required
-              rows={5}
+            >
+              {categories.map((category) => (
+                <option key={category} value={category}>{category}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            Size or capacity
+            <input
+              className="form-control"
+              name="size"
+              value={draft.size}
+              onChange={updateField}
+              required
             />
+          </label>
+          <label>
+            Color
+            <input
+              className="form-control"
+              name="color"
+              value={draft.color}
+              onChange={updateField}
+              required
+            />
+          </label>
+          <label className="form-field-wide">
+            Key features
+            <textarea
+              className="form-control"
+              name="features"
+              value={draft.features}
+              onChange={updateField}
+              required
+              rows={3}
+            />
+            <span className="field-hint">Enter one feature per line, or separate features with commas.</span>
           </label>
           <label className="form-field-wide">
             Description
@@ -218,33 +284,6 @@ const UpdateProduct = () => {
             />
           </label>
           <label>
-            Category
-            <select
-              className="form-select"
-              name="category"
-              value={draft.category}
-              onChange={updateField}
-              required
-            >
-              {categories.map((category) => (
-                <option key={category} value={category}>{category}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Stock quantity
-            <input
-              className="form-control"
-              name="stockQuantity"
-              type="number"
-              min="0"
-              step="1"
-              value={draft.stockQuantity}
-              onChange={updateField}
-              required
-            />
-          </label>
-          <label>
             Release date
             <input
               className="form-control"
@@ -261,31 +300,34 @@ const UpdateProduct = () => {
             <input
               className="form-control"
               type="file"
-              accept="image/*"
-              onChange={(event) => setImage(event.target.files?.[0] ?? null)}
+              accept={IMAGE_ACCEPT_ATTR}
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) {
+                  const imageError = validateProductImage(file);
+                  if (imageError) {
+                    setError(imageError);
+                    setImage(null);
+                    return;
+                  }
+                }
+                setError("");
+                setImage(file ?? null);
+              }}
             />
           </label>
-          <label className="availability-field">
-            <input
-              type="checkbox"
-              name="productAvailable"
-              checked={draft.productAvailable}
-              onChange={(event) =>
-                setDraft((current) => ({
-                  ...current,
-                  productAvailable: event.target.checked,
-                }))
-              }
-            />
-            Available for purchase
-          </label>
-          <button
-            className="btn btn-primary form-field-wide"
-            type="submit"
-            disabled={isSubmitting}
-          >
-            {isSubmitting ? "Saving…" : "Save changes"}
-          </button>
+          <div className="form-actions form-field-wide">
+            <Link className="btn btn-link form-cancel-button" to="/admin/products">
+              Cancel
+            </Link>
+            <button
+              className="btn btn-primary form-submit-button"
+              type="submit"
+              disabled={isSubmitting}
+            >
+              {isSubmitting ? "Saving…" : "Save changes"}
+            </button>
+          </div>
         </form>
       </section>
     </main>
