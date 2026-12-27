@@ -2,6 +2,7 @@
 
 ShopSphere is a full-stack e-commerce demo for exploring a modern online store. Customers can browse products, manage a cart, place demo orders, and review their account. Administrators use a separate workspace to manage products, categories, customers, orders, and inventory.
 
+
 The application is built with React and Spring Boot. Its backend enforces customer and administrator permissions, so access rules are not limited to what the interface displays.
 
 ## What you can do
