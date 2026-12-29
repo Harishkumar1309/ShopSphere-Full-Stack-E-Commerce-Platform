@@ -19,6 +19,7 @@ Ecommerce-Frontend/  React storefront and admin workspace
 README.md            Project guide
 ```
 
+
 ## Requirements
 
 - Java Development Kit (JDK) 21 or newer
